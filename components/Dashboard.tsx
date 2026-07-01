@@ -7,7 +7,8 @@ import HistoryLog from './HistoryLog';
 import StatsPanel from './StatsPanel';
 import { getDistance, formatDistance, getAccuracyColor } from '../utils/geo';
 import { playPinStartSound, playPinEndSound, playSaveSound } from '../utils/audio';
-import { Map, List, BarChart3, AlertTriangle, Compass, Save, RefreshCw, X, Disc } from 'lucide-react';
+import discsData from '../app/discs.json';
+import { Map, List, BarChart3, AlertTriangle, Compass, Save, RefreshCw, X, Disc, Search, Plus, Trash2 } from 'lucide-react';
 
 export interface SavedThrow {
   id: string;
@@ -20,6 +21,31 @@ export interface SavedThrow {
   throwType?: 'backhand' | 'forehand' | 'overhand' | 'putt' | 'other';
   notes?: string;
 }
+
+interface DiscOption {
+  id: string;
+  name: string;
+  brand: string;
+  category: string;
+  speed: string;
+  glide: string;
+  turn: string;
+  fade: string;
+  stability: string;
+  name_slug?: string;
+  brand_slug?: string;
+  pic?: string;
+}
+
+const allDiscs = discsData as DiscOption[];
+
+const normalizeDiscCategory = (category: string): 'driver' | 'midrange' | 'putter' | 'other' => {
+  const lower = category.toLowerCase();
+  if (lower.includes('driver')) return 'driver';
+  if (lower.includes('mid')) return 'midrange';
+  if (lower.includes('putter')) return 'putter';
+  return 'other';
+};
 
 export default function Dashboard() {
   // --- Geolocation State ---
@@ -43,7 +69,9 @@ export default function Dashboard() {
     return 'ft';
   });
 
-  const [activeTab, setActiveTab] = useState<'track' | 'log' | 'stats'>('track');
+  const [activeTab, setActiveTab] = useState<'track' | 'bag' | 'log' | 'stats'>('track');
+  const [bagQuery, setBagQuery] = useState('');
+  const [discSearchQuery, setDiscSearchQuery] = useState('');
   
   const [throws, setThrows] = useState<SavedThrow[]>(() => {
     if (typeof window !== 'undefined') {
@@ -53,6 +81,20 @@ export default function Dashboard() {
           return JSON.parse(storedThrows);
         } catch (e) {
           console.error("Error reading throws from localStorage:", e);
+        }
+      }
+    }
+    return [];
+  });
+
+  const [bagDiscs, setBagDiscs] = useState<DiscOption[]>(() => {
+    if (typeof window !== 'undefined') {
+      const storedBag = localStorage.getItem('discgolf_bag');
+      if (storedBag) {
+        try {
+          return JSON.parse(storedBag);
+        } catch (e) {
+          console.error('Error reading disc bag from localStorage:', e);
         }
       }
     }
@@ -78,6 +120,11 @@ export default function Dashboard() {
   const saveThrowsToLocalStorage = (newThrows: SavedThrow[]) => {
     setThrows(newThrows);
     localStorage.setItem('discgolf_throws', JSON.stringify(newThrows));
+  };
+
+  const saveBagToLocalStorage = (newBag: DiscOption[]) => {
+    setBagDiscs(newBag);
+    localStorage.setItem('discgolf_bag', JSON.stringify(newBag));
   };
 
   const handleUnitToggle = () => {
@@ -233,15 +280,88 @@ export default function Dashboard() {
     saveThrowsToLocalStorage(updated);
   };
 
+  const normalizePin = (pin: [number, number] | number[] | null | undefined): [number, number] | null => {
+    if (!pin || !Array.isArray(pin) || pin.length < 2) return null;
+
+    const lat = Number(pin[0]);
+    const lng = Number(pin[1]);
+
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      return [lat, lng];
+    }
+
+    return null;
+  };
+
   const handleSelectThrow = (t: SavedThrow) => {
-    setStartPin(t.startPin);
-    setEndPin(t.endPin);
+    setStartPin(normalizePin(t.startPin));
+    setEndPin(normalizePin(t.endPin));
+    setActivePinType(null);
+    setShowSaveModal(false);
     setActiveTab('track');
   };
 
   const handleClearAllThrows = () => {
     saveThrowsToLocalStorage([]);
   };
+
+  const handleAddDiscToBag = (disc: DiscOption) => {
+    if (bagDiscs.some((item) => item.id === disc.id)) return;
+    saveBagToLocalStorage([...bagDiscs, disc]);
+  };
+
+  const handleRemoveDiscFromBag = (discId: string) => {
+    saveBagToLocalStorage(bagDiscs.filter((disc) => disc.id !== discId));
+  };
+
+  const handleSelectBagDisc = (disc: DiscOption) => {
+    setDiscName(disc.name);
+    setDiscCategory(normalizeDiscCategory(disc.category));
+    setActiveTab('track');
+  };
+
+  const handleSelectDiscFromSearch = (disc: DiscOption) => {
+    if (!bagDiscs.some((item) => item.id === disc.id)) {
+      saveBagToLocalStorage([...bagDiscs, disc]);
+    }
+    setDiscName(disc.name);
+    setDiscCategory(normalizeDiscCategory(disc.category));
+    setDiscSearchQuery('');
+  };
+
+  const searchDiscs = (query: string) => {
+    const normalizedQuery = query.trim().toLowerCase();
+    if (!normalizedQuery) return [];
+
+    return allDiscs
+      .map((disc) => {
+        const fields = [disc.name, disc.brand, disc.category, disc.stability, disc.name_slug, disc.brand_slug]
+          .filter((value): value is string => Boolean(value))
+          .map((value) => value.toLowerCase());
+
+        const exactNameMatch = disc.name.toLowerCase() === normalizedQuery;
+        const nameIncludesQuery = disc.name.toLowerCase().includes(normalizedQuery);
+        const brandIncludesQuery = disc.brand.toLowerCase().includes(normalizedQuery);
+        const slugIncludesQuery = fields.some((value) => value.includes(normalizedQuery));
+        const categoryMatchesQuery = disc.category.toLowerCase().includes(normalizedQuery);
+
+        let score = 0;
+        if (exactNameMatch) score += 100;
+        if (nameIncludesQuery) score += 60;
+        if (brandIncludesQuery) score += 30;
+        if (slugIncludesQuery) score += 20;
+        if (categoryMatchesQuery) score += 5;
+
+        if (score === 0) return null;
+        return { disc, score };
+      })
+      .filter((entry): entry is { disc: DiscOption; score: number } => entry !== null)
+      .sort((a, b) => b.score - a.score)
+      .map((entry) => entry.disc);
+  };
+
+  const filteredDiscs = searchDiscs(bagQuery);
+  const saveModalSearchResults = searchDiscs(discSearchQuery);
 
   // GPS accuracy styling details
   const accuracyInfo = accuracy !== null ? getAccuracyColor(accuracy) : null;
@@ -353,7 +473,7 @@ export default function Dashboard() {
                     className="flex-1 h-14 rounded-2xl bg-zinc-900/90 backdrop-blur-sm border border-zinc-800 text-zinc-300 font-bold hover:text-white shadow-lg active:scale-[0.98] transition-all flex items-center justify-center gap-2"
                   >
                     <RefreshCw className="h-4.5 w-4.5" />
-                    <span>Reset</span>
+                    <span>Cancel</span>
                   </button>
                 )}
 
@@ -407,6 +527,118 @@ export default function Dashboard() {
           </div>
         )}
 
+        {/* My Bag Tab */}
+        {activeTab === 'bag' && (
+          <div className="h-full overflow-y-auto px-4 pb-24 pt-4">
+            <div className="mx-auto flex max-w-2xl flex-col gap-4">
+              <div className="rounded-3xl border border-zinc-800 bg-zinc-900/80 p-4 shadow-lg backdrop-blur">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-[0.3em] text-teal-400">My Bag</p>
+                    <h2 className="mt-1 text-xl font-bold text-white">Build your go-to disc lineup</h2>
+                    <p className="mt-1 text-sm text-zinc-400">Search the catalog and add discs you want to grab quickly during a round.</p>
+                  </div>
+                  <div className="rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 text-sm font-semibold text-teal-400">
+                    {bagDiscs.length} saved
+                  </div>
+                </div>
+
+                <div className="mt-4 flex items-center gap-2 rounded-2xl border border-zinc-800 bg-zinc-950/80 px-3 py-2">
+                  <Search className="h-4 w-4 text-zinc-500" />
+                  <input
+                    value={bagQuery}
+                    onChange={(e) => setBagQuery(e.target.value)}
+                    placeholder="Search by name, brand, or stability"
+                    className="w-full bg-transparent text-sm text-white outline-none placeholder:text-zinc-600"
+                  />
+                </div>
+
+                <div className="mt-4 space-y-2">
+                  {bagQuery.trim() ? (
+                    filteredDiscs.length > 0 ? (
+                      filteredDiscs.slice(0, 8).map((disc) => {
+                        const alreadyAdded = bagDiscs.some((item) => item.id === disc.id);
+                        return (
+                          <button
+                            key={disc.id}
+                            type="button"
+                            onClick={() => handleAddDiscToBag(disc)}
+                            disabled={alreadyAdded}
+                            className={`flex w-full items-center justify-between rounded-2xl border px-3 py-3 text-left transition-all ${
+                              alreadyAdded
+                                ? 'border-zinc-800 bg-zinc-950/70 text-zinc-500'
+                                : 'border-zinc-800 bg-zinc-950/70 text-white hover:border-teal-500/40 hover:bg-zinc-900'
+                            }`}
+                          >
+                            <div>
+                              <p className="font-semibold">{disc.name} <span className="text-xs text-zinc-500">({disc.speed}/{disc.glide}/{disc.turn}/{disc.fade})</span></p>
+                              <p className="text-xs text-zinc-500">{disc.brand} · {disc.category}</p>
+                            </div>
+                            <div className="flex items-center gap-2 text-sm text-teal-400">
+                              {alreadyAdded ? 'Added' : <Plus className="h-4 w-4" />}
+                            </div>
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <p className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-950/60 p-3 text-sm text-zinc-500">
+                        No discs matched that search yet. Try a brand or model like "Destroyer" or "Buzzz".
+                      </p>
+                    )
+                  ) : (
+                    <p className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-950/60 p-3 text-sm text-zinc-500">
+                      Start typing to search the disc catalog and add discs to your bag.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-3xl border border-zinc-800 bg-zinc-900/80 p-4 shadow-lg backdrop-blur">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-[0.3em] text-zinc-500">Your selected discs</p>
+                    <h3 className="text-lg font-semibold text-white">Quick pick lineup</h3>
+                  </div>
+                </div>
+
+                <div className="mt-4 space-y-2">
+                  {bagDiscs.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-950/60 p-4 text-sm text-zinc-500">
+                      Your bag is empty. Add a few discs and they will be ready to use when you save a throw.
+                    </div>
+                  ) : (
+                    bagDiscs.map((disc) => (
+                      <div key={disc.id} className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-950/70 p-3">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectBagDisc(disc)}
+                          className="flex-1 text-left"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="font-semibold text-white">{disc.name}</p>
+                            <span className="rounded-full border border-teal-500/20 bg-teal-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-teal-400">
+                              {disc.speed} / {disc.glide} / {disc.turn} / {disc.fade}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs text-zinc-500">{disc.brand} · {disc.category} · {disc.stability}</p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDiscFromBag(disc.id)}
+                          className="rounded-xl border border-zinc-800 p-2 text-zinc-500 transition-all hover:border-rose-500/40 hover:text-rose-400"
+                          aria-label={`Remove ${disc.name}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* History Tab */}
         {activeTab === 'log' && (
           <HistoryLog
@@ -450,6 +682,83 @@ export default function Dashboard() {
 
             {/* Modal Body */}
             <div className="p-5 flex-1 overflow-y-auto space-y-4 text-sm text-zinc-300">
+              <div className="space-y-2">
+                <label className="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                  <Search className="h-3.5 w-3.5 text-teal-400" />
+                  Search Disc Catalog
+                </label>
+                <input
+                  type="text"
+                  value={discSearchQuery}
+                  onChange={(e) => setDiscSearchQuery(e.target.value)}
+                  placeholder="Try River, Destroyer, Buzzz..."
+                  className="w-full h-11 px-3.5 bg-zinc-950 border border-zinc-800 rounded-xl text-white placeholder-zinc-600 focus:outline-none focus:border-teal-500/50"
+                />
+                {discSearchQuery.trim() ? (
+                  saveModalSearchResults.length > 0 ? (
+                    <div className="grid gap-2">
+                      {saveModalSearchResults.slice(0, 6).map((disc) => {
+                        const alreadyInBag = bagDiscs.some((item) => item.id === disc.id);
+                        return (
+                          <button
+                            key={disc.id}
+                            type="button"
+                            onClick={() => handleSelectDiscFromSearch(disc)}
+                            className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2.5 text-left text-sm text-zinc-300 transition-all hover:border-teal-500/40 hover:text-white"
+                          >
+                            <div>
+                              <p className="font-semibold text-white">{disc.name}</p>
+                              <p className="text-[11px] text-zinc-500">{disc.brand} · {disc.category}</p>
+                            </div>
+                            <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-teal-400">
+                              {alreadyInBag ? 'Use' : 'Add'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950/70 p-3 text-sm text-zinc-500">
+                      No matching discs found yet.
+                    </p>
+                  )
+                ) : (
+                  <p className="text-xs text-zinc-500">
+                    Search the catalog and pick a disc to add it to your bag and fill in the throw details.
+                  </p>
+                )}
+              </div>
+
+              {bagDiscs.length > 0 && (
+                <div className="space-y-2">
+                  <label className="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                    <Disc className="h-3.5 w-3.5 text-teal-400" />
+                    Quick Pick From My Bag
+                  </label>
+                  <div className="grid gap-2">
+                    {bagDiscs.map((disc) => (
+                      <button
+                        key={disc.id}
+                        type="button"
+                        onClick={() => {
+                          setDiscName(disc.name);
+                          setDiscCategory(normalizeDiscCategory(disc.category));
+                        }}
+                        className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2.5 text-left text-sm text-zinc-300 transition-all hover:border-teal-500/40 hover:text-white"
+                      >
+                        <div>
+                          <p className="font-semibold text-white">{disc.name}</p>
+                          <p className="text-[11px] text-zinc-500">{disc.brand} · {disc.category}</p>
+                        </div>
+                        <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-teal-400">
+                          Use
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Disc Name */}
               <div className="space-y-1.5">
                 <label className="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
@@ -559,6 +868,22 @@ export default function Dashboard() {
         >
           <Map className="h-5 w-5" />
           <span className="text-[10px] font-bold tracking-wide uppercase">Tracker</span>
+        </button>
+
+        {/* Bag Tab */}
+        <button
+          onClick={() => setActiveTab('bag')}
+          className={`flex flex-col items-center gap-1 w-16 py-1 transition-all relative ${
+            activeTab === 'bag' ? 'text-teal-400' : 'text-zinc-500 hover:text-zinc-300'
+          }`}
+        >
+          <Disc className="h-5 w-5" />
+          <span className="text-[10px] font-bold tracking-wide uppercase">Bag</span>
+          {bagDiscs.length > 0 && (
+            <span className="absolute -top-1.5 right-1 h-4 min-w-4 px-1 rounded-full bg-teal-500 text-[9px] font-black text-zinc-950 flex items-center justify-center border border-zinc-950">
+              {bagDiscs.length}
+            </span>
+          )}
         </button>
 
         {/* Log Tab */}
