@@ -300,7 +300,7 @@ export default function DiscgolfMap({
       )}
 
       {/* Map Control Buttons (Layers Toggle, Recenter) */}
-      <div className="absolute right-4 bottom-24 z-[1000] flex flex-col gap-3">
+      <div className="absolute right-4 bottom-48 z-[1000] flex flex-col gap-3">
         {/* Recenter Button */}
         {currentLocation && (
           <button

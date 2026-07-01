@@ -342,7 +342,7 @@ export default function Dashboard() {
             </div>
 
             {/* Bottom Dashboard Actions Overlay */}
-            <div className="absolute bottom-6 left-4 right-4 z-[999] flex flex-col gap-3.5">
+            <div className="absolute bottom-24 left-4 right-4 z-[999] flex flex-col gap-3.5">
               
               {/* Primary Buttons */}
               <div className="flex gap-3">
